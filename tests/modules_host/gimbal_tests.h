@@ -144,6 +144,45 @@ static void test_gimbal(void) {
     gimbal_run(1600,false);assert(!Gimbal_Any_Active() && remote_control.link_timeout && simulated_rpm[0]==0);
     input("@320 MODE APP\n");input("@321 GIMBAL 0 TARGET 10000\n");assert(strstr(output,"APP_MODE_LOCKED"));
 
+    /* 角度运动中丢失心跳，两轴都必须停止，不能只覆盖JOG。 */
+    gimbal_reset_fixture();
+    assert(Gimbal_Set_Target_Angle(0, 80));
+    assert(Gimbal_Set_Target_Angle(1, -60));
+    gimbal_run(100,true);
+    assert(gimbal_control[0].state == GIMBAL_ANGLE);
+    gimbal_run(1700,false);
+    assert(gimbal_control[0].fault == GIMBAL_FAULT_LINK);
+    assert(gimbal_control[1].fault == GIMBAL_FAULT_LINK);
+    assert(Gimbal_All_Stopped_Confirmed());
+    assert(simulated_rpm[0] == 0 && simulated_rpm[1] == 0);
+    unsigned queries_before = pitch_tx_count[0x36]+pitch_tx_count[0x35]+pitch_tx_count[0x3A];
+    gimbal_run(1000,true);
+    unsigned queries_after = pitch_tx_count[0x36]+pitch_tx_count[0x35]+pitch_tx_count[0x3A];
+    assert(queries_after-queries_before <= 20);
+    assert(!Gimbal_Any_Active());
+
+    /* 通信恢复后，故障诊断不能自己制造位置过期；仍须保持停止等人工启动。 */
+    for (unsigned i=0; i<1000; ++i) {
+        gimbal_run(1,true);
+        assert(gimbal_control[0].position_fresh && gimbal_control[1].position_fresh);
+        assert(!Gimbal_Any_Active());
+        assert(simulated_rpm[0] == 0 && simulated_rpm[1] == 0);
+    }
+    assert(Gimbal_Jog(0,1,100));
+    gimbal_run(200,true);
+    assert(gimbal_control[0].stop_confirmed && simulated_rpm[0] == 0);
+
+    /* 选择yaw时，pitch忙必须拒绝；只有yaw忙不能误拒绝pitch。 */
+    gimbal_reset_fixture();
+    EMM_Motor_Select(0);
+    emm_motor_feedback.pending_function = 0;
+    emm_pitch_feedback.pending_function = 0x36;
+    assert(!Gimbal_Set_Mechanical_Home(1));
+    emm_pitch_feedback.pending_function = 0;
+    emm_motor_feedback.pending_function = 0x36;
+    assert(Gimbal_Set_Mechanical_Home(1));
+    emm_motor_feedback.pending_function = 0;
+
     /* 手动摆到姿态后记录机械零点，并确认下次启动会回到该点。 */
     gimbal_reset_fixture();
     simulated_angle[0] = 37.0f;

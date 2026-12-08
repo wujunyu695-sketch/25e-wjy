@@ -63,7 +63,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     component/controller/PID.c
     application/Gimbal/gimbal_control.c
     application/Gimbal/vision_control.c
-    application/motor/motor_control.c
+    application/Motor/motor_control.c
 )
 
 # Add include paths
@@ -79,7 +79,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     component/IMU
     application/ModuleTest
     application/Gimbal
-    application/motor
+    application/Motor
 )
 
 # Add project symbols (macros)

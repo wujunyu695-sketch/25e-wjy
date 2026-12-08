@@ -1,0 +1,59 @@
+{
+  "date": "2026-12-02",
+  "firmware_flashed": false,
+  "hardware_tested": false,
+  "host_tests": "remote integration PASS; Python console and UI 19 PASS",
+  "visual_review": "desktop locked; not completed",
+  "files": [
+    {
+      "path": "build\\Debug\\motor-control.elf",
+      "bytes": 1413208,
+      "sha256": "C826B852EE5F0C1DA7446563C84BF188F83402B741577A2EC702B8AF32D00C78"
+    },
+    {
+      "path": "tools\\bluetooth_console\\dist_modes_20261202\\MotorConsole\\MotorConsole.exe",
+      "bytes": 2095529,
+      "sha256": "D46D6A17EC7E46C6C688B57E0E3A514BB9DDE70D755E39AE88AA0DF154586723"
+    },
+    {
+      "path": "application\\LineTrack\\line_track.c",
+      "bytes": 18824,
+      "sha256": "EC7DCD0C308A785B3D0A2CFDC6ED9160854D3B651530DBC96B6410C673F0480E"
+    },
+    {
+      "path": "application\\LineTrack\\line_track.h",
+      "bytes": 3152,
+      "sha256": "F5CA3B6B10203A879C1CB43BD332A71002C42C63047F8E855CEF0E251671EC9E"
+    },
+    {
+      "path": "application\\RemoteControl\\remote_control.c",
+      "bytes": 14978,
+      "sha256": "9C36AACF328F7091591DFE233A30747AFFCC4D0BAB10034474995323EB4021E4"
+    },
+    {
+      "path": "component\\Remote\\remote_protocol.c",
+      "bytes": 4576,
+      "sha256": "30CDACB30D269E2BE669FEB9682EE3D8C9BA06116BC0C5DE967D952E23E65E39"
+    },
+    {
+      "path": "tools\\bluetooth_console\\app.py",
+      "bytes": 47298,
+      "sha256": "952758249638A320D32FD6AA28E2C2081C4B2C075FE5C1E9DFD24ACFF27C661E"
+    },
+    {
+      "path": "tools\\bluetooth_console\\track_ui.py",
+      "bytes": 15208,
+      "sha256": "AAC703900A0FCD39C657AE07E86ABA8B0B72D27780274609D63FD52DB4BCDC38"
+    },
+    {
+      "path": "tools\\bluetooth_console\\track_protocol.py",
+      "bytes": 3916,
+      "sha256": "0F6BB17C686CB423FDC374B5F5DDCC3EBF6D767C57AABFDC61EC9B52F54ECBCC"
+    },
+    {
+      "path": "tools\\bluetooth_console\\protocol.py",
+      "bytes": 5295,
+      "sha256": "04F18C808D45E9EB3F84A82E2BBA30CB72407486E9FA7C4E099468553D006EF7"
+    }
+  ]
+}

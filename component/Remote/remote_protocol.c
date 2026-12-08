@@ -49,6 +49,12 @@ static Remote_Request_t Remote_Parse(const char *line) {
             request.command = command;
         }
     }
+    else if (!strncmp(line, "TURN_TIME ", 10)) {
+        line += 10;
+        if (!Remote_Number(&line, 10, 3000, &value) || *line) return request;
+        request.command = REMOTE_TURN_TIME;
+        request.values[0] = (int32_t)value;
+    }
     else if (!strcmp(line, "RESET")) request.command = REMOTE_RESET;
     else if (!strcmp(line, "PING")) request.command = REMOTE_PING;
     else if (!strcmp(line, "STATUS")) request.command = REMOTE_STATUS;
@@ -94,6 +100,18 @@ static Remote_Request_t Remote_Parse(const char *line) {
             line += length;
             if (!Remote_Number(&line, minimum[i], maximum[i], &value)) return request;
             request.values[i] = (int32_t)value;
+        }
+        /* 旧版8字段同步设置两轮；新版追加完整左轮三参数，禁止部分应用。 */
+        for (uint8_t i = 0; i < 3; ++i) request.values[8+i] = request.values[5+i];
+        if (*line) {
+            const char *left_keys[] = {";lkp=", ";lki=", ";lkd="};
+            for (uint8_t i = 0; i < 3; ++i) {
+                size_t length = strlen(left_keys[i]);
+                if (strncmp(line, left_keys[i], length)) return request;
+                line += length;
+                if (!Remote_Number(&line, 0, maximum[5+i], &value)) return request;
+                request.values[8+i] = (int32_t)value;
+            }
         }
         if (*line) return request;
         request.command = REMOTE_CONFIG;

@@ -1,5 +1,6 @@
  #include "chassis_control.h"
 #include "bsp_wheel.h"
+#include "quintic.h"
 #include "jy61p.h"
 #include <math.h>
 #include <stdlib.h>
@@ -10,6 +11,44 @@ static uint32_t boot_ms, last_angle_frame, last_angle_ms, zero_start_ms;
 static uint32_t zero_frames, last_control_sample, last_control_ms;
 static float previous_raw_yaw, unwrapped_yaw, zero_sum, zero_min, zero_max;
 static bool have_yaw;
+static Quintic_t heading_curve;
+static uint32_t heading_update_ms, yaw_rate_update_ms;
+
+static void Chassis_Reset_Trajectory(void) {
+    Quintic_Reset(&heading_curve);
+    heading_curve.state.position = chassis_control.yaw_deg;
+    chassis_control.reference_yaw_deg = chassis_control.yaw_deg;
+    chassis_control.heading_trajectory_active = false;
+    heading_update_ms = HAL_GetTick();
+}
+
+static bool Chassis_Plan_Heading(float target) {
+    Quintic_t candidate = heading_curve;
+    if (!chassis_control.running) {
+        Quintic_Reset(&candidate);
+        candidate.state.position = chassis_control.yaw_deg;
+    }
+    float distance = fabsf(target - candidate.state.position);
+    if (distance < 0.001f && fabsf(candidate.state.velocity) < 0.001f &&
+        fabsf(candidate.state.acceleration) < 0.001f) {
+        candidate.state = (Quintic_State_t){target, 0, 0};
+        candidate.active = false;
+        heading_curve = candidate;
+        chassis_control.reference_yaw_deg = target;
+        chassis_control.heading_trajectory_active = false;
+        heading_update_ms = HAL_GetTick();
+        return true;
+    }
+    float duration = fmaxf(CHASSIS_TURN_MIN_DURATION_S,
+        chassis_control.turn_90_duration_s * sqrtf(distance / 90.0f));
+    if (!Quintic_Plan(&candidate, target, duration, 36180.0f,
+                     450.0f / chassis_control.turn_90_duration_s, 1800.0f / (chassis_control.turn_90_duration_s * chassis_control.turn_90_duration_s))) return false;
+    heading_curve = candidate;
+    chassis_control.reference_yaw_deg = candidate.state.position;
+    chassis_control.heading_trajectory_active = candidate.active;
+    heading_update_ms = HAL_GetTick();
+    return true;
+}
 
 static float Chassis_Wrap_Angle(float angle) {
     angle = fmodf(angle + 180.0f, 360.0f);
@@ -27,6 +66,7 @@ static void Chassis_Reset_PID(void) {
 
 void Chassis_Control_Stop(Chassis_Fault_e fault) {
     BSP_Wheel_Stop();
+    Chassis_Reset_Trajectory();
     chassis_control.running = false;
     chassis_control.fault = fault;
     chassis_control.ramp_speed = 0.0f;
@@ -40,15 +80,16 @@ bool Chassis_Control_Configure(const Chassis_Settings_t *s) {
     if (!s || chassis_control.running || wheel_feedback.running) return false;
     if (!isfinite(s->base_speed) || s->base_speed < 0 || s->base_speed > CHASSIS_MAX_SPEED ||
         !isfinite(s->target_yaw_deg) || fabsf(s->target_yaw_deg) > 36000) return false;
-    float gains[] = {s->angle_kp, s->angle_ki, s->angle_kd, s->speed_kp, s->speed_ki, s->speed_kd};
-    const float limits[] = {100, 20, 20, 10, 50, 1};
-    for (uint8_t i = 0; i < 6; ++i)
+    float gains[] = {s->angle_kp, s->angle_ki, s->angle_kd, s->speed_kp, s->speed_ki, s->speed_kd, s->left_speed_kp, s->left_speed_ki, s->left_speed_kd};
+    const float limits[] = {100, 20, 20, 10, 50, 1, 10, 50, 1};
+    for (uint8_t i = 0; i < 9; ++i)
         if (!isfinite(gains[i]) || gains[i] < 0 || gains[i] > limits[i]) return false;
     chassis_control.settings = *s;
+    Chassis_Reset_Trajectory();
     PID_Init(&chassis_control.angle_pid, s->angle_kp, s->angle_ki, s->angle_kd,
              CHASSIS_DELTA_SPEED_LIMIT, CHASSIS_DELTA_SPEED_LIMIT);
     for (uint8_t i = 0; i < 2; ++i)
-        PID_Init(&chassis_control.speed_pid[i], s->speed_kp, s->speed_ki, s->speed_kd,
+        PID_Init(&chassis_control.speed_pid[i], i ? s->left_speed_kp : s->speed_kp, i ? s->left_speed_ki : s->speed_ki, i ? s->left_speed_kd : s->speed_kd,
                  CHASSIS_PWM_LIMIT, CHASSIS_SPEED_INTEGRAL_LIMIT);
     Chassis_Reset_PID();
     return true;
@@ -59,21 +100,25 @@ bool Chassis_Control_Zero(void) {
     chassis_control.yaw_zero_ready = false;
     chassis_control.settings.target_yaw_deg = 0;
     zero_frames = 0;
+    Chassis_Reset_Trajectory();
     Chassis_Reset_PID();
     return true;
 }
 
 void Chassis_Control_Init(void) {
     memset(&chassis_control, 0, sizeof chassis_control);
+    chassis_control.turn_90_duration_s = CHASSIS_TURN_90_DURATION_S;
     chassis_control.mode = CHASSIS_HEADING_MODE;
     boot_ms = HAL_GetTick();
     have_yaw = false;
+    yaw_rate_update_ms = 0;
     last_angle_frame = last_angle_ms = zero_frames = 0;
     last_control_sample = wheel_feedback.sample_count;
     Chassis_Control_Stop(CHASSIS_FAULT_NONE);
     Chassis_Settings_t defaults = {CHASSIS_BASE_SPEED_DEFAULT, 0,
         CHASSIS_ANGLE_KP, CHASSIS_ANGLE_KI, CHASSIS_ANGLE_KD,
-        CHASSIS_SPEED_KP, CHASSIS_SPEED_KI, CHASSIS_SPEED_KD};
+        CHASSIS_SPEED_KP, CHASSIS_SPEED_KI, CHASSIS_SPEED_KD,
+        CHASSIS_LEFT_SPEED_KP, CHASSIS_LEFT_SPEED_KI, CHASSIS_LEFT_SPEED_KD};
     Chassis_Control_Configure(&defaults);
 }
 
@@ -90,6 +135,10 @@ static bool Chassis_Update_Yaw(uint32_t now, const Wheel_Feedback_t *wheels) {
     if (!isfinite(raw)) return false;
     if (!have_yaw) { unwrapped_yaw = raw; have_yaw = true; }
     else unwrapped_yaw += Chassis_Wrap_Angle(raw - previous_raw_yaw);
+    uint32_t yaw_interval = jy61p_feedback.angle_update_ms - yaw_rate_update_ms;
+    chassis_control.yaw_rate_deg_s = yaw_rate_update_ms && yaw_interval && yaw_interval <= CHASSIS_IMU_MAX_AGE_MS
+        ? Chassis_Wrap_Angle(raw - previous_raw_yaw) * 1000.0f / yaw_interval : 0.0f;
+    yaw_rate_update_ms = jy61p_feedback.angle_update_ms;
     previous_raw_yaw = raw;
     if (!chassis_control.yaw_zero_ready) {
         if (now - boot_ms < CHASSIS_ZERO_SETTLE_MS || chassis_control.running || wheels->running ||
@@ -135,6 +184,7 @@ bool Chassis_Control_Zero_Current(void) {
     chassis_control.yaw_zero_ready = true;
     zero_frames = 0;
     last_angle_ms = 0;
+    Chassis_Reset_Trajectory();
     Chassis_Reset_PID();
     return true;
 }
@@ -146,6 +196,9 @@ bool Chassis_Control_Start(void) {
     if (!wheels.ready || wheels.running || HAL_GetTick() - wheels.sample_time_ms > 30U) return false;
     if (!chassis_control.yaw_zero_ready ||
         !jy61p_feedback.angle_valid || HAL_GetTick() - jy61p_feedback.angle_update_ms > CHASSIS_IMU_MAX_AGE_MS) return false;
+    Chassis_Reset_Trajectory();
+    float target = chassis_control.yaw_deg + Chassis_Wrap_Angle(chassis_control.settings.target_yaw_deg - chassis_control.yaw_deg);
+    if (!Chassis_Plan_Heading(target)) return false;
     Chassis_Reset_PID();
     chassis_control.mode = CHASSIS_HEADING_MODE;
     chassis_control.fault = CHASSIS_FAULT_NONE;
@@ -162,6 +215,10 @@ bool Chassis_Control_Set_Target(float target_deg) {
     if (!isfinite(target_deg) || fabsf(target_deg) > 36000 || !chassis_control.yaw_zero_ready ||
         !jy61p_feedback.angle_valid || HAL_GetTick() - jy61p_feedback.angle_update_ms > CHASSIS_IMU_MAX_AGE_MS)
         return false;
+    float target = chassis_control.reference_yaw_deg + Chassis_Wrap_Angle(target_deg - chassis_control.reference_yaw_deg);
+    if (!chassis_control.running)
+        target = chassis_control.yaw_deg + Chassis_Wrap_Angle(target_deg - chassis_control.yaw_deg);
+    if (!Chassis_Plan_Heading(target)) return false;
     chassis_control.settings.target_yaw_deg = target_deg;
     PID_Clear(&chassis_control.angle_pid); // 目标改变只清外环；保持内环已有的负载补偿积分
     chassis_control.delta_speed = 0;
@@ -177,6 +234,15 @@ bool Chassis_Control_Turn(float relative_deg) {
 bool Chassis_Control_Set_Motion(float speed, float target_deg) {
     if (!isfinite(speed) || speed < 0 || speed > CHASSIS_MAX_SPEED ||
         !isfinite(target_deg) || fabsf(target_deg) > 36000 || !chassis_control.running) return false;
+    /* 循迹的连续纠偏已自行平滑；转弯期间不允许覆盖未完成的航向轨迹。 */
+    if (heading_curve.active) {
+        if (fabsf(Chassis_Wrap_Angle(target_deg - chassis_control.settings.target_yaw_deg)) > 0.001f)
+            return false;
+        chassis_control.motion_speed = speed;
+        return true;
+    }
+    heading_curve.state = (Quintic_State_t){target_deg, 0, 0};
+    chassis_control.reference_yaw_deg = target_deg;
     chassis_control.motion_speed = speed;
     chassis_control.settings.target_yaw_deg = target_deg;
     return true;
@@ -191,7 +257,13 @@ void Chassis_Control_Task(void) {
     chassis_control.sample_interval_ms = wheels.actual_interval_ms;
     chassis_control.speed_feedback[0] = wheels.count_per_10ms[0] * CHASSIS_RIGHT_ENCODER_SIGN;
     chassis_control.speed_feedback[1] = wheels.count_per_10ms[1] * CHASSIS_LEFT_ENCODER_SIGN;
-    chassis_control.yaw_error_deg = Chassis_Wrap_Angle(chassis_control.settings.target_yaw_deg - chassis_control.yaw_deg);
+    if (chassis_control.running) {
+        Quintic_Advance(&heading_curve, (now - heading_update_ms) * 0.001f);
+        heading_update_ms = now;
+        chassis_control.reference_yaw_deg = heading_curve.state.position;
+        chassis_control.heading_trajectory_active = heading_curve.active;
+    }
+    chassis_control.yaw_error_deg = Chassis_Wrap_Angle(chassis_control.reference_yaw_deg - chassis_control.yaw_deg);
     if (!chassis_control.running) return;
     if (!jy61p_feedback.angle_valid ||
         chassis_control.imu_age_ms > CHASSIS_IMU_MAX_AGE_MS) {

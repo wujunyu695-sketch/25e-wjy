@@ -6,12 +6,13 @@
 Gimbal_Control_t gimbal_control[2];
 typedef struct {
     uint8_t request, stop_attempts, query_failures;
-    uint8_t startup_stage, home_setup_stage;
+    uint8_t startup_stage, home_setup_stage, fault_query_index;
     bool speed_due, in_deadband, jog_requested, home_triggered;
     float jog_rpm;
     uint32_t position_request_ms, flags_request_ms, speed_request_ms;
     uint32_t last_sample_ms, settled_ms, jog_start_ms, jog_duration_ms;
     uint32_t home_poll_ms, home_start_ms;
+    uint32_t fault_query_ms; // 故障时限制查询频率，避免每次接收重启后立即重发
 } Gimbal_Runtime_t;
 static Gimbal_Runtime_t runtime[2];
 static uint32_t startup_ms;
@@ -80,6 +81,7 @@ static void Gimbal_Fail(uint8_t axis, Gimbal_Fault_e fault) {
 void Gimbal_Link_Lost(void) {
     for (uint8_t axis = 0; axis < 2; ++axis)
         if (gimbal_control[axis].state == GIMBAL_JOG ||
+            gimbal_control[axis].state == GIMBAL_ANGLE ||
             gimbal_control[axis].state == GIMBAL_ENABLING ||
             gimbal_control[axis].state == GIMBAL_CHECKING)
             Gimbal_Fail(axis, GIMBAL_FAULT_LINK);
@@ -94,7 +96,7 @@ void Gimbal_Init(bool yaw_ready, bool pitch_ready) {
         control->uart_ready = axis ? pitch_ready : yaw_ready;
         control->settings = (Gimbal_Settings_t){axis ? GIMBAL_PITCH_KP : GIMBAL_YAW_KP,
             axis ? GIMBAL_PITCH_KI : GIMBAL_YAW_KI, axis ? GIMBAL_PITCH_KD : GIMBAL_YAW_KD,
-            GIMBAL_MAX_SPEED_RPM, GIMBAL_DEADBAND_DEG,
+            GIMBAL_MAX_SPEED_RPM, axis ? GIMBAL_PITCH_DEADBAND_DEG : GIMBAL_YAW_DEADBAND_DEG,
             axis ? GIMBAL_PITCH_MIN_ANGLE_DEG : GIMBAL_YAW_MIN_ANGLE_DEG,
             axis ? GIMBAL_PITCH_MAX_ANGLE_DEG : GIMBAL_YAW_MAX_ANGLE_DEG};
         PID_Init(&control->angle_pid, control->settings.kp, control->settings.ki,
@@ -134,7 +136,7 @@ bool Gimbal_Set_Mechanical_Home(uint8_t axis) {
     Gimbal_Runtime_t *run = &runtime[axis];
     const EMM_Motor_Feedback_t *feedback = Gimbal_Feedback(axis);
     if (!control->uart_ready || !control->stop_confirmed || !Gimbal_Fresh(axis) ||
-        Gimbal_Active(control) || run->request || EMM_Motor_Busy() ||
+        Gimbal_Active(control) || run->request || feedback->pending_function != 0 ||
         !feedback->flags_valid || HAL_GetTick() - feedback->status_update_time_ms > GIMBAL_FLAGS_TIMEOUT_MS ||
         feedback->stalled || feedback->protection) return false;
     control->zero_motor_deg = feedback->position_deg;
@@ -439,6 +441,29 @@ static void Gimbal_Axis_Task(uint8_t axis, uint32_t now) {
         }
     }
     if (EMM_Motor_Busy() || run->request || control->state == GIMBAL_STOPPING) return;
+    /* 故障只做低频诊断；STOP重试在前面处理，不受此节流影响。
+     * 每50ms最多一条，顺序为状态、位置、速度、位置。
+     * 正常回包时位置间隔100ms，留足200ms过期阈值的余量。
+     * 旧版三项各100ms轮询导致位置每300ms才刷新，通信恢复后仍会间歇拒绝启动。 */
+    if (control->state == GIMBAL_FAULT) {
+        if (now - run->fault_query_ms < GIMBAL_FAULT_QUERY_MS) return;
+        run->fault_query_ms = now;
+        EMM_Motor_Result_e query_result;
+        uint8_t query_function;
+        if (run->fault_query_index == 0) {
+            query_result = EMM_Motor_Read_Flags(); query_function = 0x3A;
+            run->flags_request_ms = now;
+        } else if (run->fault_query_index == 2) {
+            query_result = EMM_Motor_Read_Speed(); query_function = 0x35;
+            run->speed_request_ms = now;
+        } else {
+            query_result = EMM_Motor_Read_Position(); query_function = 0x36;
+            run->position_request_ms = now;
+        }
+        run->fault_query_index = (uint8_t)((run->fault_query_index + 1U) % 4U);
+        Gimbal_Submit(axis, query_result, query_function);
+        return;
+    }
     EMM_Motor_Result_e result;
     uint8_t function;
     if (control->state == GIMBAL_ENABLING) {

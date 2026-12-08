@@ -1,0 +1,62 @@
+{
+  "version": "gimbal-angle-loop-2026-12-03",
+  "backup": "backups\\before_gimbal_closed_loop_20261203",
+  "artifacts_and_sources": {
+    "build/Debug/motor-control.elf": {
+      "bytes": 1432492,
+      "sha256": "ddfaa3f8da56bb03f2721f04d04c945418084333a2e5dea0defb57c9acb4e664"
+    },
+    "tools/bluetooth_console/dist_gimbal_20261203_release/MotorConsole/MotorConsole.exe": {
+      "bytes": 2111111,
+      "sha256": "4e59c7cb47a552e506c794ad02846f57f55f4d5fc6bc95c164ed877a234a3298"
+    },
+    "application/Gimbal/gimbal_control.c": {
+      "sha256": "632fcfbb429e0354ad89b29f26c67564fe1d57730547ac0767ddaac8479c4308"
+    },
+    "application/Gimbal/gimbal_control.h": {
+      "sha256": "fe6a63c56ec3cd1b066726a075e51331060a44bd4c8389e3bc530417677860fd"
+    },
+    "application/Gimbal/vision_control.c": {
+      "sha256": "5b7f4ebaac9dd4d6f462db9c64789c6357efa1896e9534b1c9d920732deb092b"
+    },
+    "application/Gimbal/vision_control.h": {
+      "sha256": "24dd61e1293e775920d04245a85ac7dce00a1bfd03c968c10bc956c948e680b4"
+    },
+    "application/ModuleTest/module_test.c": {
+      "sha256": "62ec4fd110f7cacc83a089c80f96255bd5b35141beb00e9b63a9ee92dcbdca72"
+    },
+    "application/ModuleTest/module_test.h": {
+      "sha256": "e2c4fb94ec500e4a5704ece47fe8928aee9f86a1f66cf371462cd62a76b33e25"
+    },
+    "application/RemoteControl/remote_control.c": {
+      "sha256": "45771b034ccadc748b4f7745d9ffd82edf357379683b5b3b64c5d520ec24c157"
+    },
+    "application/RemoteControl/remote_control.h": {
+      "sha256": "96dc2371ee03e7479a10f836d54dc6907dc13202cc6e46a79e071f95d3a7ecfb"
+    },
+    "component/Remote/remote_protocol.c": {
+      "sha256": "4852d347b300e1d60d72f72758c375a88ba9d6834be373a1ec4f09676735fbeb"
+    },
+    "component/Remote/remote_protocol.h": {
+      "sha256": "af15ccf7c6f8b46bf4cfcda18eed049fb4409054bd9f29d674de227080db65d5"
+    },
+    "tools/bluetooth_console/app.py": {
+      "sha256": "1b5efa7049e616c4c811e8f96491861e44214d5eceae74d37ff26d22e7ee0014"
+    },
+    "tools/bluetooth_console/gimbal_ui.py": {
+      "sha256": "d159c8e3aea928ad0dbac1931088361587f28884626339acc248862f40116781"
+    },
+    "tools/bluetooth_console/protocol.py": {
+      "sha256": "d94adf8dabe207da6734692c04f6ce72ce22372b5922b7e74486be8965a58beb"
+    }
+  },
+  "validation": [
+    "CMake ARM build successful",
+    "modules and legacy vision host tests passed",
+    "remote/chassis/line track/gimbal host integration passed",
+    "23 Python protocol/worker/Tk tests passed"
+  ],
+  "hardware_flashed": false,
+  "hardware_pid_tuned": false,
+  "visual_inspection": "Cancelled by user Escape; Tk automated tests passed"
+}

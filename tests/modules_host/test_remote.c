@@ -60,6 +60,19 @@ int main(void) {
     Remote_Control_Init();
     assert(!module_test.wheel_start_pending && !Gimbal_Any_Active() &&
            module_test.stepper_ready[0] && module_test.stepper_ready[1]);
+    /* 停车时每轴刷新间隔必须小于上位机2秒门限。 */
+    uint32_t last_axis_tick[2] = {0,0};
+    unsigned axis_packets[2] = {0,0};
+    for (int n=0;n<600;++n) {
+        tick += 10; output[0]=0; Remote_Control_Task();
+        if (strstr(output,"\"kind\":\"gimbal\"")) {
+            unsigned axis = strstr(output,"\"axis\":1") ? 1U : 0U;
+            if (axis_packets[axis]) assert(tick-last_axis_tick[axis]<2000U);
+            last_axis_tick[axis]=tick; ++axis_packets[axis];
+        }
+    }
+    assert(axis_packets[0]>=4 && axis_packets[1]>=4);
+    tick=0; Module_Test_Init(); Remote_Control_Init();
     input("@1 RUN HOLD\n");
     assert(!chassis_control.running && strstr(output,"NOT_READY"));
     for (int i=0;i<150;++i) sample(i%2 ? 160 : 179,0,0,true);
@@ -72,6 +85,13 @@ int main(void) {
     assert(strstr(output,"APPLIED")); // 千分数上界应精确转换，不被浮点乘法误拒绝
     input("@2 CONFIG base=800;yaw=0;akp=2000;aki=0;akd=0;skp=200;ski=600;skd=0\n");
     assert(strstr(output,"APPLIED"));
+    input("@230 CONFIG base=800;yaw=0;akp=2000;aki=0;akd=0;skp=200;ski=600;skd=0;lkp=350;lki=700;lkd=10\n");
+    assert(fabsf(chassis_control.settings.speed_kp-0.2f)<0.0001f);
+    assert(fabsf(chassis_control.settings.left_speed_kp-0.35f)<0.0001f);
+    assert(fabsf(chassis_control.speed_pid[0].kp-0.2f)<0.0001f);
+    assert(fabsf(chassis_control.speed_pid[1].kp-0.35f)<0.0001f);
+    input("@231 CONFIG base=800;yaw=0;akp=2000;aki=0;akd=0;skp=900;ski=600;skd=0;lkp=350;lki=700;lkd=1001\n");
+    assert(fabsf(chassis_control.settings.speed_kp-0.2f)<0.0001f);
     input("@3 CONFIG base=800;yaw=0;akp=2000;aki=0;akd=0;skp=200;ski=600;skd=1001\n");
     assert(strstr(output,"INVALID_COMMAND") && chassis_control.settings.speed_kd==0);
     input("@4 RUN HO");
@@ -128,8 +148,14 @@ int main(void) {
     grayscale_raw.valid=true; grayscale_raw.update_time_ms=tick;
     for(int i=0;i<8;++i) grayscale_raw.raw[i]=400;
     input("@15 CAL BLACK\n");
+    assert(!grayscale.calibrated);
+    tick+=300;
+    for(unsigned n=0;n<33;++n){++grayscale_raw.frame_count;grayscale_raw.update_time_ms=tick;Module_Test_Grayscale_Capture_Task();}
+    assert(module_test.black_captured && module_test.black[0]==400);
     for(int i=0;i<8;++i) grayscale_raw.raw[i]=2400;
     input("@16 CAL WHITE\n");
+    tick+=300;
+    for(unsigned n=0;n<33;++n){++grayscale_raw.frame_count;grayscale_raw.update_time_ms=tick;Module_Test_Grayscale_Capture_Task();}
     assert(grayscale.calibrated);
     char too_long[300]; memset(too_long,'x',sizeof too_long); too_long[299]=0;
     input(too_long); input("@17 RUN HOLD\n");

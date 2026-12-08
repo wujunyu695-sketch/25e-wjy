@@ -25,21 +25,78 @@ void Module_Test_Wheel_Stop(void) {
 
 void Module_Test_Stepper_Stop_All(void) { Gimbal_Stop_All(); }
 
+static uint32_t capture_start, capture_frame, capture_errors, capture_sum[8];
+static uint16_t capture_min[8], capture_max[8], black_noise[8], white_noise[8];
+
 bool Module_Test_Grayscale_Capture(bool white_surface) {
+    if (module_test.gray_capture_state == 1 || module_test.gray_capture_state == 2) return false;
     if (!grayscale_raw.valid || HAL_GetTick() - grayscale_raw.update_time_ms > 100U) return false;
-    for (uint8_t i = 0; i < 8; ++i) {
-        if (white_surface) module_test.white[i] = grayscale_raw.raw[i];
-        else module_test.black[i] = grayscale_raw.raw[i];
+    /* 完成一轮后再次采集即开始新一轮，禁止与上轮另一颜色混用。 */
+    if (module_test.black_captured && module_test.white_captured) {
+        module_test.black_captured = module_test.white_captured = false;
     }
-    if (white_surface) module_test.white_captured = true;
-    else module_test.black_captured = true;
-    /* 重新校准时不继续使用旧的有效标志，避免混用新旧基准。 */
-    grayscale.calibrated = false;
-    grayscale.valid = false;
-    if (!module_test.black_captured || !module_test.white_captured) return true;
-    uint16_t black[8], white[8];
-    for (uint8_t i = 0; i < 8; ++i) { black[i] = module_test.black[i]; white[i] = module_test.white[i]; }
-    return Grayscale_Set_Calibration(black, white);
+    if (white_surface) module_test.white_captured = false;
+    else module_test.black_captured = false;
+    grayscale.calibrated = grayscale.valid = false;
+    grayscale.black_mask = 0;
+    capture_start = HAL_GetTick();
+    capture_frame = grayscale_raw.frame_count;
+    capture_errors = grayscale_raw.error_count;
+    memset(capture_sum, 0, sizeof capture_sum);
+    for (unsigned i=0;i<8;++i) { capture_min[i]=4095; capture_max[i]=0; }
+    module_test.gray_capture_progress = module_test.gray_capture_bad_mask = 0;
+    module_test.gray_capture_state = white_surface ? 2 : 1;
+    return true; // 仅表示开始，最终结果由状态字段反馈
+}
+
+void Module_Test_Grayscale_Capture_Task(void) {
+    uint8_t state = module_test.gray_capture_state;
+    if (state != 1 && state != 2) return;
+    uint32_t elapsed = HAL_GetTick() - capture_start;
+    if (elapsed >= GRAY_CAPTURE_TIMEOUT_MS || grayscale_raw.error_count != capture_errors) {
+        module_test.gray_capture_state = 5; return;
+    }
+    if (elapsed < GRAY_CAPTURE_SETTLE_MS) { capture_frame=grayscale_raw.frame_count; return; }
+    if (!grayscale_raw.valid || HAL_GetTick()-grayscale_raw.update_time_ms > 100U ||
+        capture_frame == grayscale_raw.frame_count) return;
+    /* 再丢弃等待结束后的首个完整发布帧，避免其中包含等待期的通道。 */
+    if (!module_test.gray_capture_progress) {
+        capture_frame=grayscale_raw.frame_count;
+        module_test.gray_capture_progress=1; return;
+    }
+    capture_frame=grayscale_raw.frame_count;
+    for (unsigned i=0;i<8;++i) {
+        uint16_t value=grayscale_raw.raw[i];
+        capture_sum[i]+=value;
+        if(value<capture_min[i])capture_min[i]=value;
+        if(value>capture_max[i])capture_max[i]=value;
+    }
+    if (++module_test.gray_capture_progress <= GRAY_CAPTURE_FRAMES) return;
+    for (unsigned i=0;i<8;++i)
+        if((unsigned)(capture_max[i]-capture_min[i])>GRAY_CAPTURE_MAX_NOISE)
+            module_test.gray_capture_bad_mask |= (uint8_t)(1U<<i);
+    if(module_test.gray_capture_bad_mask) {module_test.gray_capture_state=4;return;}
+    for(unsigned i=0;i<8;++i) {
+        uint16_t average=(uint16_t)((capture_sum[i]+GRAY_CAPTURE_FRAMES/2)/GRAY_CAPTURE_FRAMES);
+        if(state==1){module_test.black[i]=average;black_noise[i]=capture_max[i]-capture_min[i];}
+        else {module_test.white[i]=average;white_noise[i]=capture_max[i]-capture_min[i];}
+    }
+    if(state==1)module_test.black_captured=true;else module_test.white_captured=true;
+    module_test.gray_capture_state=3;
+    if(!module_test.black_captured || !module_test.white_captured)return;
+    uint16_t black[8],white[8];
+    bool polarity_error = false;
+    for(unsigned i=0;i<8;++i) {
+        black[i]=module_test.black[i];white[i]=module_test.white[i];
+        int span=(int)white[i]-black[i];
+        if (span <= 0) polarity_error = true;
+        unsigned noise=black_noise[i]>white_noise[i]?black_noise[i]:white_noise[i];
+        if(span<GRAYSCALE_MIN_CALIBRATION_SPAN || (unsigned)span<noise*GRAY_CAPTURE_NOISE_MARGIN)
+            module_test.gray_capture_bad_mask |= (uint8_t)(1U<<i);
+    }
+    if (polarity_error) { module_test.gray_capture_state=7; return; }
+    if(module_test.gray_capture_bad_mask || !Grayscale_Set_Calibration(black,white))
+        module_test.gray_capture_state=6;
 }
 
 void Module_Test_Init(void) {
@@ -99,6 +156,7 @@ static void Module_Test_Command(void) {
 
 void Module_Test_Task(void) {
     BSP_Grayscale_Task();
+    Module_Test_Grayscale_Capture_Task();
     if (grayscale_raw.valid && grayscale_raw.frame_count != gray_processed_frame) {
         gray_processed_frame = grayscale_raw.frame_count;
         Grayscale_Update(grayscale_raw.raw, gray_processed_frame);

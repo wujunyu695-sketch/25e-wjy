@@ -40,6 +40,11 @@ static void Remote_Execute(const Remote_Request_t *request) {
     bool stopped = !chassis_control.running && !wheel_feedback.running && !Gimbal_Any_Active();
     if (reset_stage && request->command != REMOTE_PING && request->command != REMOTE_STATUS &&
         request->command != REMOTE_STOP) { ok = false; message = "RESET_IN_PROGRESS"; goto reply; }
+    if ((module_test.gray_capture_state == 1 || module_test.gray_capture_state == 2) &&
+        request->command != REMOTE_PING && request->command != REMOTE_STATUS &&
+        request->command != REMOTE_STOP) {
+        ok=false; message="GRAY_CAPTURING_KEEP_STILL"; goto reply;
+    }
     switch (request->command) {
     case REMOTE_RESET:
         Remote_Stop(CHASSIS_FAULT_NONE);
@@ -103,6 +108,12 @@ static void Remote_Execute(const Remote_Request_t *request) {
         remote_control.operating_mode = request->values[0] ? REMOTE_OPERATING_APPLICATION : REMOTE_OPERATING_DEBUG;
         message = remote_control.operating_mode == REMOTE_OPERATING_APPLICATION ? "MODE_APP" : "MODE_DEBUG";
         break;
+    case REMOTE_TURN_TIME:
+        if (!stopped) { ok = false; message = "STOP_FIRST"; break; }
+        chassis_control.turn_90_duration_s = request->values[0] / 1000.0f;
+        message = "TURN_TIME_APPLIED_RAM";
+        settings_ms = HAL_GetTick() - 1000U;
+        break;
     case REMOTE_SET_BASE_SPEED: {
         if (!stopped) { ok = false; message = "STOP_FIRST"; break; }
         if (request->values[0] > 500 || request->values[0] < line_track.settings.turn_speed) {
@@ -125,7 +136,7 @@ static void Remote_Execute(const Remote_Request_t *request) {
         const int32_t *v = request->values;
         Chassis_Settings_t settings = {(float)v[0], v[1] / 1000.0f,
             v[2] / 1000.0f, v[3] / 1000.0f, v[4] / 1000.0f,
-            v[5] / 1000.0f, v[6] / 1000.0f, v[7] / 1000.0f};
+            v[5] / 1000.0f, v[6] / 1000.0f, v[7] / 1000.0f, v[8] / 1000.0f, v[9] / 1000.0f, v[10] / 1000.0f};
         ok = Chassis_Control_Configure(&settings);
         message = ok ? "APPLIED" : "INVALID_SETTINGS";
         settings_ms = HAL_GetTick() - 1000U;
@@ -178,7 +189,7 @@ static void Remote_Execute(const Remote_Request_t *request) {
         }
         if (!stopped) { ok = false; message = "STOP_FIRST"; break; }
         ok = Module_Test_Grayscale_Capture(request->command == REMOTE_WHITE);
-        message = ok ? "CAPTURED_RAM" : "GRAY_INVALID_OR_SPAN_SMALL";
+        message = ok ? "CAPTURE_STARTED_KEEP_STILL" : "GRAY_BUSY_OR_INVALID";
         gray_ms = HAL_GetTick() - 500U;
         break;
     default: ok = false; message = "INVALID_COMMAND"; break;
@@ -246,7 +257,7 @@ static bool Remote_Telemetry(uint8_t kind) {
             (unsigned long)now, (unsigned long)c->sample_count, c->running, Gimbal_Any_Active(), Gimbal_All_Stopped_Confirmed(), c->mode, remote_control.operating_mode, c->fault,
             remote_control.link_timeout, c->yaw_zero_ready,
             jy61p_feedback.angle_valid && c->imu_age_ms <= CHASSIS_IMU_MAX_AGE_MS, (unsigned long)c->imu_age_ms,
-            Remote_Milli(c->yaw_deg), Remote_Milli(c->settings.target_yaw_deg), Remote_Milli(c->yaw_error_deg),
+            Remote_Milli(c->yaw_deg), Remote_Milli(c->reference_yaw_deg), Remote_Milli(c->yaw_error_deg),
             Remote_Milli(c->delta_speed), Remote_Milli(c->settings.base_speed), Remote_Milli(c->ramp_speed),
             (long)wheels.count_per_10ms[0], (long)wheels.count_per_10ms[1],
             Remote_Milli(c->speed_feedback[0]), Remote_Milli(c->speed_feedback[1]),
@@ -257,11 +268,12 @@ static bool Remote_Telemetry(uint8_t kind) {
     } else if (kind == 1) {
         length = snprintf(text, sizeof text,
             "{\"type\":\"telemetry\",\"protocol\":2,\"kind\":\"settings\",\"ms\":%lu,"
-            "\"values\":[%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld],\"pwm_limit\":%ld,\"delta_limit\":%ld}\r\n",
+            "\"values\":[%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld],\"pwm_limit\":%ld,\"delta_limit\":%ld,\"turn_time_ms\":%ld}\r\n",
             (unsigned long)now, (long)c->settings.base_speed, Remote_Milli(c->settings.target_yaw_deg),
             Remote_Milli(c->settings.angle_kp), Remote_Milli(c->settings.angle_ki), Remote_Milli(c->settings.angle_kd),
             Remote_Milli(c->settings.speed_kp), Remote_Milli(c->settings.speed_ki), Remote_Milli(c->settings.speed_kd),
-            (long)CHASSIS_PWM_LIMIT, (long)CHASSIS_DELTA_SPEED_LIMIT);
+            Remote_Milli(c->settings.left_speed_kp), Remote_Milli(c->settings.left_speed_ki), Remote_Milli(c->settings.left_speed_kd),
+            (long)CHASSIS_PWM_LIMIT, (long)CHASSIS_DELTA_SPEED_LIMIT, Remote_Milli(c->turn_90_duration_s));
     } else if (kind == 3) {
         int32_t values[TRACK_VALUE_COUNT];
         Line_Track_Get_Values(values);
@@ -287,10 +299,13 @@ static bool Remote_Telemetry(uint8_t kind) {
         length = snprintf(text, sizeof text,
             "{\"type\":\"telemetry\",\"protocol\":2,\"kind\":\"gray\",\"ms\":%lu,"
             "\"valid\":%u,\"calibrated\":%u,\"black_captured\":%u,\"white_captured\":%u,"
+            "\"capture_state\":%u,\"capture_progress\":%u,\"capture_bad_mask\":%u,"
             "\"raw\":[%u,%u,%u,%u,%u,%u,%u,%u],\"norm\":[%u,%u,%u,%u,%u,%u,%u,%u],"
             "\"black\":[%u,%u,%u,%u,%u,%u,%u,%u],\"white\":[%u,%u,%u,%u,%u,%u,%u,%u],\"mask\":%u}\r\n",
             (unsigned long)now, grayscale.valid && grayscale_raw.valid && now - grayscale_raw.update_time_ms <= 100U,
             grayscale.calibrated, module_test.black_captured, module_test.white_captured,
+            module_test.gray_capture_state, module_test.gray_capture_progress,
+            module_test.gray_capture_bad_mask,
             grayscale_raw.raw[0], grayscale_raw.raw[1], grayscale_raw.raw[2], grayscale_raw.raw[3],
             grayscale_raw.raw[4], grayscale_raw.raw[5], grayscale_raw.raw[6], grayscale_raw.raw[7],
             grayscale.normalized[0], grayscale.normalized[1], grayscale.normalized[2], grayscale.normalized[3],
@@ -366,11 +381,11 @@ void Remote_Control_Task(void) {
         if (Remote_Telemetry(0)) telemetry_ms = HAL_GetTick();
     } else if (HAL_GetTick() - gimbal_ms >= (Gimbal_Any_Active() ? 100U : 500U)) {
         if (Remote_Telemetry(4)) { gimbal_ms = HAL_GetTick(); gimbal_axis ^= 1U; }
-    } else if (HAL_GetTick() - settings_ms >= 1000U) {
+    } else if (HAL_GetTick() - settings_ms >= 3000U) {
         if (Remote_Telemetry(1)) settings_ms = HAL_GetTick();
-    } else if (HAL_GetTick() - gray_ms >= 500U) {
+    } else if (HAL_GetTick() - gray_ms >= 1000U) {
         if (Remote_Telemetry(2)) gray_ms = HAL_GetTick();
-    } else if (HAL_GetTick() - track_ms >= (Gimbal_Any_Active() ? 1000U : 250U)) {
+    } else if (HAL_GetTick() - track_ms >= (Gimbal_Any_Active() ? 2000U : 500U)) {
         if (Remote_Telemetry(3)) track_ms = HAL_GetTick();
     }
 }

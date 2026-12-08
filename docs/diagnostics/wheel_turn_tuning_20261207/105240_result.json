@@ -1,0 +1,32 @@
+{
+  "name": "105240",
+  "speed": 350,
+  "turn": -90.0,
+  "final_heading_error": -3.219000000000051,
+  "left": [
+    1.2,
+    1.8,
+    0.007
+  ],
+  "metrics_right_left": [
+    {
+      "rmse": 108.16884264346913,
+      "bias": 15.322620689655173,
+      "peak": 248.0,
+      "pwm_min": 0,
+      "pwm_max": 229,
+      "saturation": 7
+    },
+    {
+      "rmse": 54.265007155497614,
+      "bias": 5.056689655172414,
+      "peak": 181.0,
+      "pwm_min": 110,
+      "pwm_max": 402,
+      "saturation": 0
+    }
+  ],
+  "samples": 29,
+  "yaw_drift": -93.21900000000005,
+  "invalid_frames": 2
+}

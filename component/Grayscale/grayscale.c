@@ -5,11 +5,14 @@ Grayscale_t grayscale;
 void Grayscale_Init(void) { memset(&grayscale, 0, sizeof grayscale); }
 
 bool Grayscale_Set_Calibration(const uint16_t black[8], const uint16_t white[8]) {
+    /* 此型号正常白大黑小；禁止把异常极性自动解释成有效校准。 */
+    grayscale.calibrated = grayscale.valid = false;
+    grayscale.black_mask = 0;
     if (!black || !white) return false;
     for (uint8_t i = 0; i < 8; ++i) {
         int32_t span = (int32_t)white[i] - black[i];
         if (black[i] > 4095 || white[i] > 4095 ||
-            (span > -GRAYSCALE_MIN_CALIBRATION_SPAN && span < GRAYSCALE_MIN_CALIBRATION_SPAN)) return false;
+            span < GRAYSCALE_MIN_CALIBRATION_SPAN) return false;
     }
     memcpy(grayscale.black, black, sizeof grayscale.black);
     memcpy(grayscale.white, white, sizeof grayscale.white);

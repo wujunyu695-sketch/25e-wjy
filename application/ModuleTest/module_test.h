@@ -22,6 +22,11 @@ typedef enum {
     MODULE_COMMAND_STOP_ALL = 10
 } Module_Command_e;
 
+#define GRAY_CAPTURE_FRAMES 32U
+#define GRAY_CAPTURE_SETTLE_MS 300U
+#define GRAY_CAPTURE_TIMEOUT_MS 8000U
+#define GRAY_CAPTURE_MAX_NOISE 80U
+#define GRAY_CAPTURE_NOISE_MARGIN 4U
 typedef struct {
     uint32_t command;               // 先改参数，最后写命令；主循环消费后清零
     int16_t motor_a_pwm_permille;   // 右轮A；默认200，即20%；手动运行命令的参数
@@ -31,6 +36,8 @@ typedef struct {
     uint32_t command_count;
     bool wheel_ready, stepper_ready[2], imu_uart_ready;
     bool black_captured, white_captured;
+    uint8_t gray_capture_state; // 0空闲 1采黑 2采白 3成功 4波动过大 5超时 6黑白对比不足 7白值不大于黑值
+    uint8_t gray_capture_progress, gray_capture_bad_mask;
     uint16_t black[8], white[8];    // RAM校准值，掉电不保存
     bool wheel_start_pending;      // 兼容旧遥控接口，当前始终禁止底盘上电启动
     bool wheel_start_ok;
@@ -45,4 +52,5 @@ bool Module_Test_Wheel_Run_Continuous(int16_t a_permille, int16_t b_permille);
 void Module_Test_Wheel_Stop(void);
 void Module_Test_Stepper_Stop_All(void);
 bool Module_Test_Grayscale_Capture(bool white_surface);
+void Module_Test_Grayscale_Capture_Task(void);
 #endif

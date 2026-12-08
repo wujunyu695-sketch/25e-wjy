@@ -1796,8 +1796,13 @@ HAL_StatusTypeDef HAL_UARTEx_ReceiveToIdle_DMA(UART_HandleTypeDef *huart, uint8_
 
     status =  UART_Start_Receive_DMA(huart, pData, Size);
 
+    /* 项目修复：检查接收状态与开启IDLE必须原子完成。
+     * 否则错误中断可在检查后终止接收，返回后此处却重新开启IDLE，
+     * 形成STANDARD模式下无人清除的IDLE中断风暴。临界区不包含DMA启动/等待。 */
+    uint32_t idle_irq_mask = __get_PRIMASK();
+    __disable_irq();
     /* Check Rx process has been successfully started */
-    if (huart->ReceptionType == HAL_UART_RECEPTION_TOIDLE)
+    if ((status == HAL_OK) && (huart->ReceptionType == HAL_UART_RECEPTION_TOIDLE))
     {
       __HAL_UART_CLEAR_IDLEFLAG(huart);
       ATOMIC_SET_BIT(huart->Instance->CR1, USART_CR1_IDLEIE);
@@ -1810,6 +1815,7 @@ HAL_StatusTypeDef HAL_UARTEx_ReceiveToIdle_DMA(UART_HandleTypeDef *huart, uint8_
          In such case Reception Type has been reset to HAL_UART_RECEPTION_STANDARD. */
       status = HAL_ERROR;
     }
+    __set_PRIMASK(idle_irq_mask);
 
     return status;
   }
@@ -2359,6 +2365,16 @@ void HAL_UART_IRQHandler(UART_HandleTypeDef *huart)
   uint32_t cr3its     = READ_REG(huart->Instance->CR3);
   uint32_t errorflags = 0x00U;
   uint32_t dmarequest = 0x00U;
+
+  /* 项目防护：接收已退出TOIDLE时，残留的IDLEIE不能反复抢占主循环。
+   * 只关闭孤立的IDLE源，后续正常处理错误/发送，不自动恢复任何运动。 */
+  if ((huart->ReceptionType != HAL_UART_RECEPTION_TOIDLE) &&
+      ((cr1its & USART_CR1_IDLEIE) != RESET))
+  {
+    ATOMIC_CLEAR_BIT(huart->Instance->CR1, USART_CR1_IDLEIE);
+    __HAL_UART_CLEAR_IDLEFLAG(huart);
+    cr1its &= ~USART_CR1_IDLEIE;
+  }
 
   /* If no error occurs */
   errorflags = (isrflags & (uint32_t)(USART_SR_PE | USART_SR_FE | USART_SR_ORE | USART_SR_NE));

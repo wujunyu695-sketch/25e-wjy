@@ -150,8 +150,8 @@ static void test_gray(void) {
     for(unsigned i=0;i<8;i++)raw[i]=4095;
     Grayscale_Update(raw,3);assert(grayscale.black_mask==0 && grayscale.normalized[0]==1000);
     for(unsigned i=0;i<8;i++){black[i]=3000;white[i]=1000;raw[i]=1000;}
-    assert(Grayscale_Set_Calibration(black,white));Grayscale_Update(raw,4);
-    assert(grayscale.normalized[0]==1000 && grayscale.black_mask==0);
+    assert(!Grayscale_Set_Calibration(black,white));Grayscale_Update(raw,4);
+    assert(!grayscale.calibrated && !grayscale.valid);
     white[0]=3000;assert(!Grayscale_Set_Calibration(black,white));
     puts("PASS grayscale: mux order, discard/average, incomplete-frame protection, calibration, clamp, hysteresis");
 }
@@ -238,6 +238,48 @@ static void test_motor_dma(void) {
     puts("PASS motor DMA: consecutive full cycles without IDLE and independent UART buffers");
 }
 
+static void test_capture(void) {
+    memset((void*)&module_test,0,sizeof module_test);Grayscale_Init();
+    grayscale_raw.valid=true;grayscale_raw.update_time_ms=tick;
+    for(unsigned color=0;color<2;++color){
+        assert(Module_Test_Grayscale_Capture(color!=0));
+        Module_Test_Grayscale_Capture_Task();assert(module_test.gray_capture_progress==0);
+        tick+=300;
+        for(unsigned n=0;n<33;++n){
+            ++grayscale_raw.frame_count;grayscale_raw.update_time_ms=tick;
+            for(unsigned i=0;i<8;++i)grayscale_raw.raw[i]=color?3000:1000;
+            Module_Test_Grayscale_Capture_Task();
+        }
+    }
+    assert(grayscale.calibrated);Grayscale_Update(grayscale_raw.raw,100);
+    assert(grayscale.black_mask==0 && module_test.black[0]==1000);
+    assert(Module_Test_Grayscale_Capture(false));
+    assert(!module_test.white_captured && !grayscale.calibrated);
+    tick+=300;
+    for(unsigned n=0;n<33;++n){
+        ++grayscale_raw.frame_count;grayscale_raw.update_time_ms=tick;
+        grayscale_raw.raw[0]=n%2?500:1000;Module_Test_Grayscale_Capture_Task();
+    }
+    assert(module_test.gray_capture_state==4 && !module_test.black_captured);
+    assert(Module_Test_Grayscale_Capture(false));tick+=8000;
+    Module_Test_Grayscale_Capture_Task();assert(module_test.gray_capture_state==5);
+    // 反向参考值不能变成有效黑白判断。
+    memset((void*)&module_test,0,sizeof module_test);
+    for(unsigned color=0;color<2;++color) {
+        grayscale_raw.update_time_ms=tick;
+        assert(Module_Test_Grayscale_Capture(color!=0));
+        tick+=300;
+        for(unsigned n=0;n<33;++n) {
+            ++grayscale_raw.frame_count;grayscale_raw.update_time_ms=tick;
+            for(unsigned i=0;i<8;++i)grayscale_raw.raw[i]=color?1000:3000;
+            Module_Test_Grayscale_Capture_Task();
+        }
+    }
+    assert(module_test.gray_capture_state==7 && module_test.gray_capture_bad_mask==255);
+    assert(!grayscale.calibrated && !grayscale.valid);
+    puts("PASS gray capture: fresh frames, polarity rejection, new session, instability, timeout");
+}
+
 static void make_angle(uint8_t frame[11],int16_t x,int16_t y,int16_t z) {
     memset(frame,0,11);frame[0]=0x55;frame[1]=0x53;
     int16_t values[3]={x,y,z};
@@ -273,6 +315,6 @@ static void test_startup(int scenario) {
 }
 int main(int argc, char **argv) {
     if (argc == 2) test_startup(atoi(argv[1]));
-    else {test_wheel();test_gray();test_dma_fifo();test_motor_dma();test_imu();}
+    else {test_wheel();test_gray();test_dma_fifo();test_motor_dma();test_imu();test_capture();}
     return 0;
 }

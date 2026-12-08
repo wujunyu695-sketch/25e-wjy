@@ -14,6 +14,9 @@ static void track_setup(void) {
     tick=0;ingress_size=0;
     memset((void *)&bluetooth_uart_debug,0,sizeof bluetooth_uart_debug);
     Module_Test_Init();Remote_Control_Init();
+    input("@489 TURN_TIME 10\n"); assert(fabsf(chassis_control.turn_90_duration_s-.01f)<.00001f);
+    input("@490 TURN_TIME 500\n"); assert(fabsf(chassis_control.turn_90_duration_s-.5f)<.0001f);
+    input("@491 TURN_TIME 9\n"); assert(fabsf(chassis_control.turn_90_duration_s-.5f)<.0001f);
     uint16_t black[8],white[8];
     for(int i=0;i<8;++i){black[i]=400;white[i]=2400;}
     assert(Grayscale_Set_Calibration(black,white));
@@ -38,6 +41,32 @@ static void track_turn(void) {
     assert(line_track.state==TRACK_TURN && line_track.heading_deg==90);
 }
 static void test_quintic(void) {
+    /* 最短10ms规划必须被接受，并且不因导数界限被拉长。 */
+    for (int sign=-1; sign<=1; sign+=2) {
+        Quintic_t fast; Quintic_Reset(&fast);
+        assert(Quintic_Plan(&fast, sign*90.0f, .01f, 36180.0f, 450.0f/.01f, 1800.0f/(.01f*.01f)));
+        assert(fabsf(fast.duration_s-.01f)<.000001f);
+        Quintic_Advance(&fast,.01f);
+        assert(!fast.active && fast.state.position==sign*90.0f);
+    }
+
+    /* 正负90度均必须在0.1秒内完成参考变化，不能被保守界限拉长。 */
+    for (int sign=-1; sign<=1; sign+=2) {
+        Quintic_t turn; Quintic_Reset(&turn);
+        assert(Quintic_Plan(&turn, sign*90.0f, CHASSIS_TURN_90_DURATION_S,
+                           36180.0f, CHASSIS_TURN_RATE_LIMIT, CHASSIS_TURN_ACCEL_LIMIT));
+        assert(fabsf(turn.duration_s-.1f)<.00001f);
+        for (int i=0;i<10;++i) {
+            Quintic_Advance(&turn,.01f);
+            assert(sign*turn.state.position>=-.001f && sign*turn.state.position<=90.001f);
+            assert(fabsf(turn.state.velocity)<=1687.6f);
+            assert(fabsf(turn.state.acceleration)<=51962.0f);
+        }
+        Quintic_Advance(&turn,.00001f);
+        assert(!turn.active && turn.state.position==sign*90.0f);
+        assert(turn.state.velocity==0 && turn.state.acceleration==0);
+    }
+
     Quintic_t q;Quintic_Reset(&q);
     assert(Quintic_Plan(&q,3,.35f,3,30,120));
     for(int i=0;i<100;++i){
@@ -117,12 +146,20 @@ static void test_line_track(void) {
     grayscale.calibrated=false;input("@504 RUN TRACK\n");assert(!line_track.active);grayscale.calibrated=true;
     track_turn();
     input("@506 TURN 90000\n");assert(strstr(output,"STOP_TRACK_FIRST"));
-    for(int i=0;i<60;++i)track_frame(i%3==0?0:i%3==1?255:240,45,10);
+    for(int i=0;i<10;++i)track_frame(i%3==0?0:i%3==1?255:240,45,10);
     assert(line_track.state==TRACK_TURN && line_track.corner_count==1 && chassis_control.settings.target_yaw_deg==90);
+    assert(chassis_control.heading_trajectory_active);
+    assert(chassis_control.reference_yaw_deg > 0 && chassis_control.reference_yaw_deg < 90);
+    /* 即使实际角度提前到达，也必须等待参考轨迹结束，不能提前找线。 */
+    for(int i=0;i<20;++i)track_frame(24,90,10);
+    assert(line_track.state==TRACK_TURN);
+    for(int i=0;i<240;++i)track_frame(24,45,10);
+    assert(!chassis_control.heading_trajectory_active);
+    assert(fabsf(chassis_control.reference_yaw_deg-90)<.001f);
     for(int i=0;i<3;++i)track_frame(24,89.5f,10);
     assert(line_track.state==TRACK_TURN);
     track_frame(24,88,10);assert(line_track.turn_aligned_ms==0);
-    for(int i=0;i<6;++i)track_frame(24,90,10);
+    for(int i=0;i<8;++i)track_frame(24,90,10);
     assert(line_track.state==TRACK_RECOVER);
     for(int i=0;i<30;++i)track_frame(6,90,10);
     assert(line_track.line_position<-1900 && line_track.correction_target_deg>0 && line_track.correction_deg>0);
@@ -143,8 +180,9 @@ static void test_line_track(void) {
     track_frame(6,0,0);assert(line_track.line_position>1900); // 位置权重与二值规则共同反转
 
     track_setup();track_config();track_turn();
+    for(int i=0;i<310;++i)track_frame(24,45,10);
     track_frame(24,90,10);
-    for(int i=0;i<5;++i)sample(90,10,-10,true); // 灰度仍新鲜，但不出新帧；到位不依赖灰度帧
+    for(int i=0;i<8;++i)sample(90,10,-10,true); // 灰度仍新鲜，但不出新帧；到位不依赖灰度帧
     assert(line_track.state==TRACK_RECOVER);
     for(int i=0;i<2;++i)sample(90,10,-10,true);
     assert(line_track.correction_deg==0); // 等待转弯完成后的第一帧

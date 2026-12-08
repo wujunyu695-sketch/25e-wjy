@@ -1,0 +1,30 @@
+{
+  "name": "103336",
+  "speed": 650,
+  "left": [
+    4.065,
+    0.725,
+    0.0
+  ],
+  "metrics_right_left": [
+    {
+      "rmse": 65.7077302168474,
+      "bias": -40.94575,
+      "peak": 137.37,
+      "pwm_min": 36,
+      "pwm_max": 440,
+      "saturation": 0
+    },
+    {
+      "rmse": 83.12899259734837,
+      "bias": -37.50425,
+      "peak": 201.141,
+      "pwm_min": 0,
+      "pwm_max": 500,
+      "saturation": 7
+    }
+  ],
+  "samples": 20,
+  "yaw_drift": -0.8349999999995816,
+  "invalid_frames": 2
+}

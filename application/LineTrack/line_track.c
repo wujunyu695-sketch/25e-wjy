@@ -248,6 +248,8 @@ bool Line_Track_Start(void) {
     if (line_track.active || !line_track.settings.mapping_confirmed || !line_track.gray_valid ||
         !(line_track.matches & (1U << TRACK_CENTER)) ||
         (line_track.matches & ((1U << TRACK_LEFT_CORNER) | (1U << TRACK_RIGHT_CORNER)))) return false;
+    /* 循迹从当前朝向起步，避免上次手动转弯遗留的目标与找线纠偏争用。 */
+    if (!Chassis_Control_Set_Target(chassis_control.yaw_deg)) return false;
     if (!Chassis_Control_Start()) return false;
     line_track.active = line_track.armed = true;
     line_track.error = TRACK_ERROR_NONE;
@@ -284,7 +286,8 @@ void Line_Track_Task(void) {
     /* 航向到位计时独立于灰度帧，但必须收到新的IMU帧才能宣布稳定。
      * 转弯期间仅保留灰度采集健康检查，不执行黑白规则、丢线或纠偏决策。 */
     if (line_track.state == TRACK_TURN) {
-        if (!aligned) {
+        if (!aligned || chassis_control.heading_trajectory_active ||
+            fabsf(chassis_control.yaw_rate_deg_s) > CHASSIS_TURN_SETTLED_RATE) {
             turn_aligned = false;
             line_track.turn_aligned_ms = 0;
         } else if (jy61p_feedback.angle_frame_count != aligned_yaw_frame) {

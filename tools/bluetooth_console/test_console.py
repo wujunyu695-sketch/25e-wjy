@@ -209,9 +209,9 @@ class ConsoleTests(unittest.TestCase):
             self.assertEqual(find_header(path),path)
             values=list(DEFAULTS); values[0]='100'; values[1]='90'; values[5]='0.123'
             before, after, changes=prepare_defaults(path,values)
-            self.assertEqual(before,original); self.assertEqual(len(changes),7)
+            self.assertEqual(before,original); self.assertEqual(len(changes),10)
             self.assertIn(b'0.123f',after); self.assertNotIn(b'90.0f',after)
-            self.assertEqual(after.count(b'\r\n'),9); self.assertTrue(after.startswith(b'\xef\xbb\xbf'))
+            self.assertEqual(after.count(b'\r\n'),12); self.assertTrue(after.startswith(b'\xef\xbb\xbf'))
             backup=write_defaults(path,before,after)
             self.assertEqual(backup.read_bytes(),original); self.assertEqual(path.read_bytes(),after)
             with self.assertRaises(ValueError): write_defaults(path,before,after)
@@ -276,8 +276,16 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(data['kind'],'track');self.assertEqual(data['version'],3)
         self.assertTrue(track_command(data['values']).startswith('TRACK CONFIG3 '))
 
+    def test_independent_wheel_settings(self):
+        values=list(DEFAULTS); values[8]='2.5'; values[9]='1.2'; values[10]='0.01'
+        command=setting_command(values)
+        self.assertIn('skp=500;ski=2200;skd=0;lkp=2500;lki=1200;lkd=10',command)
+        self.assertEqual(config_values(command),values)
+        values[10]='1.001'
+        with self.assertRaises(ValueError): setting_command(values)
+
     def test_settings(self):
-        self.assertEqual(setting_command(DEFAULTS), 'CONFIG base=650;yaw=0;akp=13500;aki=0;akd=100;skp=1120;ski=825;skd=1')
+        self.assertEqual(setting_command(DEFAULTS), 'CONFIG base=350;yaw=0;akp=1500;aki=0;akd=800;skp=500;ski=2200;skd=0;lkp=850;lki=2600;lkd=0')
         self.assertEqual(target_command('-90'), 'TARGET -90000')
         for index, value in [(0,'2001'),(0,'8.1'),(1,'NaN'),(2,'inf'),(5,'-1'),(7,'1.001'),(3,'0.0001')]:
             values=list(DEFAULTS); values[index]=value
@@ -320,6 +328,32 @@ class ConsoleTests(unittest.TestCase):
                 if kind=='rejected': break
             commands.put(('close',[])); worker.join(2)
         self.assertFalse(worker.is_alive()); self.assertNotIn('RUN HOLD',sent); self.assertIn('STOP',sent)
+
+    def test_missing_protocol_does_not_disconnect(self):
+        events, commands = queue.Queue(), queue.Queue()
+        class Device:
+            def __init__(self,*a,**kw): self.buffer=b''
+            def reset_input_buffer(self): pass
+            def write(self,data):
+                seq,body=data.decode().strip().split(' ',1)
+                self.buffer+=(json.dumps(dict(type='ack',seq=int(seq[1:]),ok=True,message='OK'))+'\n').encode()
+                return len(data)
+            def read(self,size):
+                time.sleep(.005)
+                data,self.buffer=self.buffer,b''
+                return b'{"type":"telemetry","kind":"control","ms":123}\n'+data+control_bytes()
+            def close(self): pass
+        with patch('app.serial.Serial',Device):
+            worker=SerialWorker('FAKE',115200,events,commands);worker.start()
+            try:
+                deadline=time.monotonic()+2
+                while time.monotonic()<deadline:
+                    kind,value=events.get(timeout=2)
+                    self.assertNotIn(kind,('error','disconnected','link_degraded'))
+                    if kind=='telemetry': break
+                else: self.fail('No valid telemetry after corrupt frame')
+            finally: commands.put(('close',[]));worker.join(2)
+        self.assertFalse(worker.is_alive())
 
     def test_old_protocol_disconnects(self):
         events,commands=queue.Queue(),queue.Queue()

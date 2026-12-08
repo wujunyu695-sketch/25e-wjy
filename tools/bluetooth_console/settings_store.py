@@ -7,7 +7,8 @@ from protocol import FIELDS, setting_command
 def config_values(command):
     if not command.startswith('CONFIG '):raise ValueError('不是PID配置命令')
     parts=command[7:].split(';')
-    if len(parts)!=8:raise ValueError('PID配置字段数量错误')
+    if len(parts)==8: parts += [parts[5].replace('skp=','lkp='),parts[6].replace('ski=','lki='),parts[7].replace('skd=','lkd=')]
+    if len(parts)!=11:raise ValueError('PID配置字段数量错误')
     values=[]
     for i,(key,part) in enumerate(zip(FIELDS,parts)):
         name,value=part.split('=',1)

@@ -87,7 +87,8 @@ class GimbalPanel:
         except ValueError as exc:
             messagebox.showerror('参数错误',str(exc));return
         if action not in ('STOP','CONFIG') and (not self.latest[axis] or time.monotonic()-self.received[axis]>2):
-            messagebox.showerror('云台未就绪','没有新鲜云台遥测。请烧录配套固件并检查连接。');return
+            self.app.send(['STATUS'])
+            messagebox.showerror('云台反馈待刷新', f'{NAMES[axis]} 遥测尚未收到或超过2秒未更新，已请求刷新状态。\n请等待该轴状态更新后重新点击；本次未发送运动指令。');return
         self.app.send([command])
 
     def set_mechanical_home(self, axis):

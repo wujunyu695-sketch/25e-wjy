@@ -4,17 +4,20 @@
 #include "PID.h"
 
 /* 两轴使用独立串口，驱动地址均为1。角度单位为云台轴的度，速度为电机RPM。 */
-#define GIMBAL_YAW_KP 0.20f
+/* yaw使用已完成正反向8度测试的参数；pitch保留原值，待通信恢复后复测。 */
+#define GIMBAL_YAW_KP 1.20f
 #define GIMBAL_YAW_KI 0.0f
 #define GIMBAL_YAW_KD 0.0f
 #define GIMBAL_PITCH_KP 0.20f
 #define GIMBAL_PITCH_KI 0.0f
 #define GIMBAL_PITCH_KD 0.0f
 #define GIMBAL_MAX_SPEED_RPM 5.0f
-#define GIMBAL_DEADBAND_DEG 0.5f
+#define GIMBAL_YAW_DEADBAND_DEG 0.15f
+#define GIMBAL_PITCH_DEADBAND_DEG 0.5f
 #define GIMBAL_INTEGRAL_LIMIT_RPM 2.0f
 #define GIMBAL_ACCELERATION 1U
 #define GIMBAL_PERIOD_MS 20U
+#define GIMBAL_FAULT_QUERY_MS 50U // 故障诊断最多20条/秒；位置每100ms刷新，不自动恢复运动
 #define GIMBAL_POSITION_TIMEOUT_MS 200U
 #define GIMBAL_FLAGS_TIMEOUT_MS 600U
 #define GIMBAL_START_DELAY_MS 2000U

@@ -9,7 +9,7 @@ from settings_store import config_values
 
 HEADER = Path('application/Chassis/chassis_control.h')
 MACROS = ('CHASSIS_BASE_SPEED_DEFAULT', 'CHASSIS_ANGLE_KP', 'CHASSIS_ANGLE_KI',
-          'CHASSIS_ANGLE_KD', 'CHASSIS_SPEED_KP', 'CHASSIS_SPEED_KI', 'CHASSIS_SPEED_KD')
+          'CHASSIS_ANGLE_KD', 'CHASSIS_SPEED_KP', 'CHASSIS_SPEED_KI', 'CHASSIS_SPEED_KD', 'CHASSIS_LEFT_SPEED_KP', 'CHASSIS_LEFT_SPEED_KI', 'CHASSIS_LEFT_SPEED_KD')
 
 
 def find_header(start):
@@ -21,7 +21,7 @@ def find_header(start):
 
 
 def prepare_defaults(path, values):
-    """先完整检查七个宏，再生成预览；保留注释、BOM和原有换行。"""
+    """先完整检查十个宏，再生成预览；保留注释、BOM和原有换行。"""
     normalized = config_values(setting_command(values))
     numbers = [normalized[0], *normalized[2:]]  # 上电目标航向仍为0
     original = Path(path).read_bytes()

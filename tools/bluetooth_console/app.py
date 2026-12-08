@@ -58,7 +58,12 @@ class SerialWorker(threading.Thread):
                 received_bytes += len(received)
                 for item in decoder.feed(received):
                     if item["type"] == "telemetry":
-                        if item.get("protocol") != 2:
+                        # 缺失/损坏字段不是固件版本证据，交给丢帧统计及正常失联保护。
+                        if type(item.get("protocol")) is not int:
+                            invalid_telemetry += 1
+                            decoder.error_samples.append('protocol字段缺失或类型错误 ' + repr(item)[:180])
+                            continue
+                        if item["protocol"] != 2:
                             raise RuntimeError("固件协议版本不匹配，请烧录配套ELF")
                         try: validate_telemetry(item)
                         except ValueError as exc:
@@ -214,7 +219,7 @@ class App:
         self.applied_values = None
         self.settings_path = Path.home() / '.motor-control-pid-console.json'
         self.bg, self.panel, self.ink, self.muted = '#101521', '#1b2333', '#e1e7f4', '#a6b3cc'
-        root.title('小车 PID 调试台 · 航向 / 双轮速度 / 红外循迹 · 云台角度闭环版 2026-12-03' + ('（演示）' if demo else ''))
+        root.title('小车 PID 调试台 · 航向 / 双轮速度 / 红外循迹 · 航向平滑时间可调版 2026-12-05' + ('（演示）' if demo else ''))
         root.geometry('1200x850')
         root.minsize(1080, 800)
         root.configure(bg=self.bg)
@@ -265,13 +270,13 @@ class App:
         parameters = ttk.LabelFrame(self.debug_page, text='调试 / 标定 · PID与循迹参数配置、传感器校准及低速测试', padding=8)
         parameters.pack(fill='x', pady=8)
         self.inputs = [tk.StringVar(value=v) for v in DEFAULTS]
-        labels = ['基础速度', '目标航向 (°)', '角度 Kp', '角度 Ki', '角度 Kd', '速度 Kp', '速度 Ki', '速度 Kd']
+        labels = ['基础速度', '目标航向 (°)', '角度 Kp', '角度 Ki', '角度 Kd', '右轮 Kp', '右轮 Ki', '右轮 Kd', '左轮 Kp', '左轮 Ki', '左轮 Kd']
         for i, label in enumerate(labels):
             row, col = divmod(i, 4)
             ttk.Label(parameters, text=label).grid(row=row, column=col*2, padx=(3, 5), pady=4, sticky='w')
             ttk.Entry(parameters, textvariable=self.inputs[i], width=11).grid(row=row, column=col*2+1, padx=(0, 15))
         actions = ttk.Frame(parameters)
-        actions.grid(row=2, column=0, columnspan=8, sticky='w', pady=5)
+        actions.grid(row=3, column=0, columnspan=8, sticky='w', pady=5)
         for label, callback, style_name in [
             ('应用参数', self.apply_settings, 'TButton'),
             ('启动直线行驶（双环）', lambda: self.apply_settings('HOLD'), 'TButton'),
@@ -280,18 +285,26 @@ class App:
             ('复制板端参数到输入框', self.copy_applied, 'TButton')]:
             ttk.Button(actions, text=label, command=callback, style=style_name).pack(side='left', padx=(0, 6))
         targets = ttk.Frame(parameters)
-        targets.grid(row=3, column=0, columnspan=8, sticky='w', pady=3)
+        targets.grid(row=4, column=0, columnspan=8, sticky='w', pady=3)
         ttk.Button(targets, text='只应用目标航向', command=self.apply_target).pack(side='left')
         ttk.Button(targets, text='当前航向 +90° 左转', command=lambda: self.send(['TURN 90000'])).pack(side='left', padx=6)
         ttk.Button(targets, text='当前航向 −90° 右转', command=lambda: self.send(['TURN -90000'])).pack(side='left')
         ttk.Button(targets, text='稳定采样归零', command=lambda: self.send(['ZERO'])).pack(side='left', padx=6)
         ttk.Button(targets, text='当前方向设为 yaw 零点', command=lambda: self.send(['ZERO CURRENT'])).pack(side='left')
+        turn_row = ttk.Frame(parameters)
+        turn_row.grid(row=7, column=0, columnspan=8, sticky='w', pady=4)
+        ttk.Label(turn_row, text='90°航向平滑时间（秒，0.01~3）：').pack(side='left')
+        self.turn_time_input = tk.StringVar(value='0.1')
+        ttk.Entry(turn_row, textvariable=self.turn_time_input, width=7).pack(side='left')
+        ttk.Button(turn_row, text='停车后应用时间', command=self.apply_turn_time).pack(side='left', padx=6)
+        self.turn_time_feedback = tk.StringVar(value='板端时间：等待反馈；重启恢复0.1秒')
+        ttk.Label(turn_row, textvariable=self.turn_time_feedback).pack(side='left')
         self.applied_text = tk.StringVar(value='板端已应用参数：等待反馈；输入框数值尚未代表已经生效')
-        ttk.Label(parameters, textvariable=self.applied_text).grid(row=4, column=0, columnspan=8, sticky='w', pady=(4, 0))
+        ttk.Label(parameters, textvariable=self.applied_text).grid(row=5, column=0, columnspan=8, sticky='w', pady=(4, 0))
         defaults_row = ttk.Frame(parameters)
-        defaults_row.grid(row=5, column=0, columnspan=8, sticky='w', pady=(5, 0))
+        defaults_row.grid(row=6, column=0, columnspan=8, sticky='w', pady=(5, 0))
         ttk.Button(defaults_row, text='写入工程默认 PID', command=self.project_defaults).pack(side='left')
-        ttk.Label(defaults_row, text='保存输入框中的基础速度和六个增益到源码；重新编译、烧录后成为上电默认值').pack(side='left', padx=8)
+        ttk.Label(defaults_row, text='保存输入框中的基础速度和九个增益到源码；重新编译、烧录后成为上电默认值').pack(side='left', padx=8)
         self.feedback = tk.StringVar(value='上电保持停止 · 初始PID参数尚未实车整定 · PWM限幅由板端固件设置')
         ttk.Label(self.debug_page, textvariable=self.feedback).pack(anchor='w', pady=(0, 4))
         self.diagnostics = tk.StringVar(value='等待方向归一化反馈、航向零点和采样状态')
@@ -483,6 +496,16 @@ class App:
             messagebox.showerror('参数错误', str(exc)); return
         self.send([command, f'RUN {run}'] if run else [command])
 
+    def apply_turn_time(self):
+        try:
+            seconds = float(self.turn_time_input.get())
+            if not 0.01 <= seconds <= 3.0:
+                raise ValueError()
+        except ValueError:
+            self.log('航向平滑时间必须为0.01~3秒')
+            return
+        self.send([f'TURN_TIME {round(seconds * 1000)}'])
+
     def apply_target(self):
         try: command = target_command(self.inputs[1].get())
         except ValueError as exc:
@@ -504,7 +527,7 @@ class App:
     def load_settings(self):
         try:
             data = json.loads(self.settings_path.read_text(encoding='utf-8'))
-            values = [data[key] for key in FIELDS]
+            values = [data.get(key, data.get({'lkp':'skp','lki':'ski','lkd':'skd'}.get(key,key))) for key in FIELDS]
             setting_command(values)
             for var, value in zip(self.inputs, values): var.set(value)
         except (OSError, ValueError, KeyError, TypeError): pass
@@ -555,22 +578,31 @@ class App:
             self.track_panel.telemetry(data)
             return
         if kind == 'settings':
+            duration = data.get('turn_time_ms')
+            self.turn_time_feedback.set(f'板端已应用：{duration/1000:g}秒（重启恢复默认值）' if duration is not None else '旧固件未反馈时间，请烧录新版')
             values = data['values']
-            if len(values) != 8: raise ValueError('参数长度错误')
+            if len(values) != 11: raise ValueError('参数长度错误')
             self.applied_values = values
             self.applied_text.set(f'板端已应用：基础 {values[0]} | 目标 {values[1]/1000:g}° | 角度 P/I/D '+
-                                  '/'.join(f'{v/1000:g}' for v in values[2:5])+' | 速度 P/I/D '+
-                                  '/'.join(f'{v/1000:g}' for v in values[5:8]))
+                                  '/'.join(f'{v/1000:g}' for v in values[2:5])+' | 右轮 P/I/D '+
+                                  '/'.join(f'{v/1000:g}' for v in values[5:8])+' | 左轮 P/I/D '+'/'.join(f'{v/1000:g}' for v in values[8:11]))
             return
         if kind == 'gray':
             if any(len(data[k]) != 8 for k in ('raw','norm','black','white')): raise ValueError('灰度长度错误')
             valid = data['valid'] and data['calibrated']
             self.track_panel.last_gray = data
             self.gray_status.set(f"黑{'已采集' if data['black_captured'] else '未采集'} / 白{'已采集' if data['white_captured'] else '未采集'} / {'有效' if valid else '无效'} · RAM")
+            capture_state = data.get('capture_state', 0)
+            labels = {1:'正在采黑：全部探头置于黑面并保持不动',2:'正在采白：全部探头置于白面并保持不动',
+                      3:'本次采集成功',4:'失败：采样波动过大，请重新采集',5:'失败：ADC异常或采集超时',6:'失败：黑白对比不足，请重新采集两种颜色',7:'失败：白参考不大于黑参考，禁止反向校准；检查采集对应面、原始值及传感器状态'}
+            if capture_state in labels:
+                bad = [str(i+1) for i in range(8) if data.get('capture_bad_mask',0) & (1<<i)]
+                self.gray_status.set(self.gray_status.get() + ' · ' + labels[capture_state] +
+                    ((' · 异常CH '+','.join(bad)) if bad else ''))
             for i in range(8):
                 black = data['black'][i] if data['black_captured'] else '—'
                 white = data['white'][i] if data['white_captured'] else '—'
-                span = abs(black-white) if isinstance(black, int) and isinstance(white, int) else '—'
+                span = white-black if isinstance(black, int) and isinstance(white, int) else '—'
                 color = ('黑' if data['mask'] & (1 << i) else '白') if valid else '无效'
                 self.gray_table.item(str(i), values=(f'CH{i+1}', data['raw'][i], black, white, span, data['norm'][i] if valid else '—', color))
             return
@@ -644,12 +676,12 @@ class App:
             with open(path,'w',newline='',encoding='utf-8-sig') as stream:
                 writer=csv.writer(stream)
                 writer.writerow(['ms','sample','running','mode','yaw_deg','target_deg','delta_count10ms','base_count10ms','right_target','left_target','right_actual','left_actual','right_pwm_percent','left_pwm_percent','raw_right','raw_left','fault','imu_age_ms',
-                    'angle_kp','angle_ki','angle_kd','speed_kp','speed_ki','speed_kd','angle_integral','right_integral','left_integral','track_state','track_mask','track_corners','track_error','track_settings','line_position','line_position_valid','correction_target_deg','correction_deg','correction_rate_deg_s','correction_accel_deg_s2','turn_aligned_ms','track_replan_deferred'])
+                    'angle_kp','angle_ki','angle_kd','right_speed_kp','right_speed_ki','right_speed_kd','left_speed_kp','left_speed_ki','left_speed_kd','angle_integral','right_integral','left_integral','track_state','track_mask','track_corners','track_error','track_settings','line_position','line_position_valid','correction_target_deg','correction_deg','correction_rate_deg_s','correction_accel_deg_s2','turn_aligned_ms','track_replan_deferred'])
                 for d in self.samples:
                     settings=d.get('settings_snapshot')
                     track=d.get('track_snapshot') or {}
                     writer.writerow([d['ms'],d['sample'],d['running'],d['mode'],d['yaw']/1000,d['target_yaw']/1000,d['delta']/1000,d['base']/1000,*[v/1000 for v in d['target']],*[v/1000 for v in d['speed']],*[v/10 for v in d['pwm']],*d['encoder'],d['fault'],d['imu_age'],
-                        *([v/1000 for v in settings[2:]] if settings else ['']*6),*[v/1000 for v in d['integral']],
+                        *([v/1000 for v in settings[2:]] if settings else ['']*9),*[v/1000 for v in d['integral']],
                         track.get('state',''),track.get('mask',''),track.get('corners',''),track.get('error',''),json.dumps(track.get('values',[])),track.get('line_position',''),track.get('line_position_valid',''),
                         *[track[k]/1000 if k in track else '' for k in ('correction_target','correction','correction_rate','correction_accel')],
                         track.get('turn_aligned_ms',''),track.get('replan_deferred','')])
@@ -661,7 +693,7 @@ class App:
             while True:
                 kind,value=self.events.get_nowait()
                 if kind=='connected':
-                    self.connected=True; self.connect_button.configure(text='断开'); self.log('串口已打开，等待协议v2反馈 · 2026-12-03云台角度闭环版')
+                    self.connected=True; self.connect_button.configure(text='断开'); self.log('串口已打开，等待协议v2反馈 · 2026-12-05航向平滑时间可调版')
                 elif kind=='disconnected':
                     self.mode_switch_pending=None
                     self.connected=False; self.connect_button.configure(text='连接'); self.status.set('已断开 · 显示历史缓存')
@@ -734,7 +766,7 @@ class App:
             'speed':[int((795+8*math.sin(t))*1000),int((798+8*math.cos(t))*1000)],
             'target':[int((800-yaw*2)*1000),int((800+yaw*2)*1000)],'pwm':[270,265],'sat':[0,0,0],
             'integral':[0,240000,245000],'dt':10})
-        self.telemetry({'kind':'settings','values':[800,0,2000,0,0,200,600,0]})
+        self.telemetry({'kind':'settings','values':[800,0,2000,0,0,200,600,0,200,600,0]})
         self.telemetry({'kind':'gray','valid':1,'calibrated':1,'black_captured':1,'white_captured':1,
             'raw':[2400,2350,2300,400,420,2300,2400,2380],'norm':[950,930,910,20,30,940,970,950],
             'black':[400]*8,'white':[2400]*8,'mask':24})

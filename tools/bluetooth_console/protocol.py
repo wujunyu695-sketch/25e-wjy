@@ -3,9 +3,9 @@ import json
 from collections import deque
 from decimal import Decimal, InvalidOperation
 
-FIELDS = ("base", "yaw", "akp", "aki", "akd", "skp", "ski", "skd")
-DEFAULTS = ("650", "0", "13.5", "0", "0.1", "1.12", "0.825", "0.001")
-LIMITS = ((0, 2000), (-36000, 36000), (0, 100), (0, 20), (0, 20), (0, 10), (0, 50), (0, 1))
+FIELDS = ("base", "yaw", "akp", "aki", "akd", "skp", "ski", "skd", "lkp", "lki", "lkd")
+DEFAULTS = ('350', '0', '1.5', '0', '0.8', '0.5', '2.2', '0', '0.85', '2.6', '0')
+LIMITS = ((0, 2000), (-36000, 36000), (0, 100), (0, 20), (0, 20), (0, 10), (0, 50), (0, 1), (0, 10), (0, 50), (0, 1))
 
 
 def scaled_number(text, minimum, maximum, scale=1000):
@@ -22,7 +22,8 @@ def scaled_number(text, minimum, maximum, scale=1000):
 
 
 def setting_command(values):
-    if len(values) != 8: raise ValueError("需要基础速度、目标航向及六个PID参数")
+    if len(values) == 8: values = list(values) + list(values[5:8])
+    if len(values) != 11: raise ValueError("需要基础速度、目标航向及九个PID参数")
     numbers = [scaled_number(v, *LIMITS[i], 1 if i == 0 else 1000) for i, v in enumerate(values)]
     return "CONFIG " + ";".join(f"{key}={value}" for key, value in zip(FIELDS, numbers))
 
@@ -72,11 +73,13 @@ class LineDecoder:
 def validate_telemetry(data):
     """完整检查后才能更新连接状态或入图表，禁止缺字段的帧污染历史曲线。"""
     kind = data.get('kind')
+    if kind == 'settings' and isinstance(data.get('values'), list) and len(data['values']) == 8:
+        data['values'] = data['values'] + data['values'][5:8]  # 旧固件共享参数仅用于读取显示
     schemas = {
         'gimbal': ('axis ms state fault zero home home_status valid enabled stopped reached position target error speed output command age sample dt rx tx frames timeouts', {'values':7}),
         'control': ('ms sample running mode remote_mode fault timeout zero imu_valid imu_age yaw target_yaw error delta base ramp dt',
                     {'encoder':2,'speed':2,'target':2,'pwm':2,'sat':3,'integral':3}),
-        'settings': ('', {'values':8}),
+        'settings': ('', {'values':11}),
         'gray': ('valid calibrated black_captured white_captured mask', {'raw':8,'norm':8,'black':8,'white':8}),
         'track': ('version ms active state error valid mask matches armed held_ms corners heading travel line_position line_position_valid correction_target correction correction_rate correction_accel turn_aligned_ms replan_deferred', {'values':31}),
     }

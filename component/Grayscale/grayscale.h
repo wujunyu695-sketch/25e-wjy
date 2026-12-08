@@ -8,7 +8,7 @@
 
 typedef struct {
     uint16_t black[8], white[8];
-    uint16_t normalized[8]; // 黑=0、白=1000；即使白的ADC值小于黑也可校准
+    uint16_t normalized[8]; // 黑=0、白=1000；仅接受白ADC高于黑ADC的有效校准
     uint8_t black_mask;     // bit0对应CH1；1表示检测到黑色
     uint32_t frame_count;
     bool calibrated;

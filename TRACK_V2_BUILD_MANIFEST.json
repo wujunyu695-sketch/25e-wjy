@@ -1,0 +1,33 @@
+{
+  "date": "2026-11-24",
+  "flashed": false,
+  "hardware_tested": false,
+  "backup": "D:/STM32-Project/motor-control_pre_track_opt_20261124.zip",
+  "track_subprotocol": 2,
+  "artifacts": [
+    {
+      "path": "D:\\STM32-Project\\motor-control\\build\\Debug\\motor-control.elf",
+      "bytes": 1406580,
+      "sha256": "37cbd674c1c6b5be4d60cdc7a30e5832ac161510d158f6130ce2ba606361ef7c"
+    },
+    {
+      "path": "D:\\STM32-Project\\motor-control\\tools\\bluetooth_console\\dist_tracking_v2_20261124\\MotorConsole\\MotorConsole.exe",
+      "bytes": 2090616,
+      "sha256": "8a14b7c30ba6022459fd091f1cb9a7b12e8129e5c946d7f7df1b4007ba54e36e"
+    },
+    {
+      "path": "D:\\STM32-Project\\motor-control\\2145初版控制.elf",
+      "bytes": 1394184,
+      "sha256": "3a8ee84decd951b50c518855de3096703424d88f4611613ab2f0780f5981c800"
+    }
+  ],
+  "checks": [
+    "ARM Debug build",
+    "remote/track/quintic host tests",
+    "modules/startup/vision regression",
+    "17 Python tests",
+    "40-column CSV export",
+    "demo UI visual inspection",
+    "backup CRC and protected-file comparison"
+  ]
+}

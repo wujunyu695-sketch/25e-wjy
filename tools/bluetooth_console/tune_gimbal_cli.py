@@ -88,7 +88,7 @@ class Link:
     def stopped(self):
         self.command('STOP',retry=True)
         start=time.monotonic()
-        while time.monotonic()-start<4:
+        while time.monotonic()-start<10:
             self.poll()
             if all(self.received.get(a,0)>start and self.axes[a]['stopped'] and
                    self.axes[a]['state'] in (0,5) and self.axes[a]['speed']==0 for a in (0,1)):
@@ -113,7 +113,7 @@ class Link:
             if activated and self.received[axis]>start:
                 if d['fault'] or not d['valid'] or d['age']>200:
                     raise RuntimeError(f'axis {axis} feedback fault: {d}')
-            if time.monotonic()-self.received[axis]>1:
+            if activated and time.monotonic()-self.received[axis]>1:
                 raise RuntimeError('Gimbal telemetry stale')
         rows=[r for r in self.rows if r['phase']==self.phase and r['axis']==axis and r['target']==target]
         print('TRIAL',self.phase,'samples',len(rows),'last',self.axes[axis],flush=True)

@@ -4,7 +4,7 @@
 #include <stddef.h>
 typedef enum { HAL_OK, HAL_ERROR, HAL_BUSY, HAL_TIMEOUT } HAL_StatusTypeDef;
 typedef struct { struct { uint32_t Mode; } Init; uint32_t remaining; } DMA_HandleTypeDef;
-typedef struct { DMA_HandleTypeDef *hdmarx; uint32_t ErrorCode; } UART_HandleTypeDef;
+typedef struct { DMA_HandleTypeDef *hdmarx; uint32_t ErrorCode, gState; } UART_HandleTypeDef;
 typedef struct { uint32_t counter, autoreload, compare[4]; } TIM_HandleTypeDef;
 typedef struct { int unused; } ADC_HandleTypeDef;
 typedef struct { uint32_t BSRR, ODR; } GPIO_TypeDef;
@@ -13,6 +13,8 @@ extern GPIO_TypeDef mock_gpio_c, mock_gpio_e;
 #define GPIOC (&mock_gpio_c)
 #define GPIOE (&mock_gpio_e)
 #define __HAL_DMA_GET_COUNTER(h) ((h)->remaining)
+#define HAL_UART_STATE_READY 0U
+HAL_StatusTypeDef HAL_UART_Transmit_IT(UART_HandleTypeDef *,const uint8_t *,uint16_t);
 #define DMA_CIRCULAR 1U
 #define HAL_UART_ERROR_FE 4U
 #define HAL_UART_ERROR_NE 2U

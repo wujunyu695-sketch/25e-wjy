@@ -46,7 +46,7 @@ void Quintic_Advance(Quintic_t *curve, float dt_s) {
 
 bool Quintic_Plan(Quintic_t *curve, float target, float minimum_duration_s,
                   float position_limit, float velocity_limit, float acceleration_limit) {
-    if (!isfinite(target) || !isfinite(minimum_duration_s) || minimum_duration_s < .05f ||
+    if (!isfinite(target) || !isfinite(minimum_duration_s) || minimum_duration_s < .01f ||
         !isfinite(position_limit) || position_limit < 0 ||
         !isfinite(velocity_limit) || velocity_limit <= 0 ||
         !isfinite(acceleration_limit) || acceleration_limit <= 0) return false;
